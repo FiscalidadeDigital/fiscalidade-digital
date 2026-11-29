@@ -194,3 +194,10 @@ As regras fiscais que não podem ser confirmadas com os dados existentes não se
 - Continua pendente uma validacao contabilistica e juridica da politica de indicadores apresentada ao utilizador, sobretudo para decidir como comunicar documentos historicos sem prova de recebimento e quando um reembolso deve ser confirmado externamente. A aplicacao nao inventa essa confirmacao.
 - Continua pendente o acesso administrativo e autenticado a uma pre-publicacao com backend e PostgreSQL exclusivos de teste. O codigo impede que uma pre-publicacao sem configuracao valida use automaticamente o servico oficial.
 - Antes de producao continuam obrigatorias as confirmacoes operacionais de copia de seguranca, reversao, variaveis, seguranca entre empresas, compatibilidade na base real e estado do deploy. A `main` e a producao permanecem inalteradas.
+
+### Referencia remota e pre-publicacao
+
+- Foi criado e enviado o commit `31f98c4` (`fix(financial): separate cash from invoice adjustments`) para `codex/fiscal-publication-20261119`. A referencia remota confirma esse mesmo commit; `74a65f1` continua incluido no seu historico.
+- A referencia remota de `main` continua em `3cf02e2`; nao houve integracao, migracao nem deploy de producao.
+- O estado do commit no GitHub terminou como `success`: as sete pre-publicacoes Vercel associadas terminaram com sucesso. O ambiente principal de preview desta branch e `https://fiscalidade-digital-onlj3xkpx-fiscalidade-digital.vercel.app`.
+- A verificacao HTTP de `/login` recebeu o redireccionamento normal para a proteccao de acesso Vercel. A proteccao foi preservada e nao foi contornada. Sem sessao autenticada e sem a configuracao administrativa do backend isolado, a validacao funcional no ambiente publicado continua pendente e nao foram criados documentos nesse ambiente.
