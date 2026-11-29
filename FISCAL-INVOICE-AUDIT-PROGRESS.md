@@ -201,3 +201,31 @@ As regras fiscais que não podem ser confirmadas com os dados existentes não se
 - A referencia remota de `main` continua em `3cf02e2`; nao houve integracao, migracao nem deploy de producao.
 - O estado do commit no GitHub terminou como `success`: as sete pre-publicacoes Vercel associadas terminaram com sucesso. O ambiente principal de preview desta branch e `https://fiscalidade-digital-onlj3xkpx-fiscalidade-digital.vercel.app`.
 - A verificacao HTTP de `/login` recebeu o redireccionamento normal para a proteccao de acesso Vercel. A proteccao foi preservada e nao foi contornada. Sem sessao autenticada e sem a configuracao administrativa do backend isolado, a validacao funcional no ambiente publicado continua pendente e nao foram criados documentos nesse ambiente.
+
+## Portoes finais de publicacao - 29-11-2026
+
+### Evidencia confirmada nesta verificacao
+
+- A pre-publicacao principal do commit `1de7e2e` esta **Ready** e declara como fonte a branch `codex/fiscal-publication-20261119` no mesmo commit. A `main` permanece em `3cf02e2`; nao houve integracao, migracao ou deploy de producao.
+- As sete pre-publicacoes associadas ao commit `1de7e2e` terminaram com sucesso. O endereco principal desta verificacao e `https://fiscalidade-digital-rmh90x5a8-fiscalidade-digital.vercel.app`.
+- A aplicacao de preview foi aberta atraves da proteccao normal. O ecran de entrada comunica uma indisponibilidade e a chamada de autenticacao devolve `503`, antes de qualquer sessao ou documento ser criado. A causa e a ausencia de uma ligacao valida para o backend isolado; o encaminhamento seguro bloqueou o pedido em vez de o dirigir ao servico oficial.
+- O painel de configuracao da pre-publicacao esta acessivel, mas nao foi introduzido qualquer valor. Sem backend e base de dados exclusivos de teste, definir o encaminhamento seria inseguro e contrariaria o isolamento exigido.
+- Existe um procedimento de migracao e reversao documentado em `docs/DEPLOY-MIGRACAO.md`, incluindo a recuperacao a partir de uma branch de seguranca. Esse procedimento nao substitui a prova de que a copia recuperavel existe e pode ser restaurada no ambiente real.
+
+### Bloqueios que impedem a producao
+
+- Falta autenticar os paineis do backend e da base de dados para confirmar uma copia recuperavel, a retencao aplicavel e um ensaio de restauracao numa branch isolada. Nenhuma credencial foi lida, exposta ou alterada.
+- Falta criar ou apontar um backend de teste para uma PostgreSQL de teste e configurar apenas o ambiente de preview com a ligacao correspondente. Enquanto isso nao existir, o `503` controlado e o resultado correcto e seguro.
+- Falta a validacao funcional publicada com a conta e a empresa ficticias depois de o ambiente isolado ficar operacional. Por essa razao nao se certificam ainda os fluxos publicados de factura, notas, recebimentos, reembolsos, compensacao, PDF, painel e relatorios.
+- Mantem-se necessaria a decisao de um contabilista autorizado sobre a apresentacao dos documentos historicos sem prova de recebimento e sobre a confirmacao externa de reembolsos. O sistema nao cria movimentos financeiros retroactivos nem presume dinheiro recebido ou devolvido.
+
+### Accao humana minima para desbloquear
+
+1. Iniciar sessao manualmente, sem partilhar palavras-passe, no painel do backend e no painel PostgreSQL usados pela empresa.
+2. Confirmar uma copia/branch recuperavel de producao e efectuar ou autorizar um ensaio de restauracao numa branch isolada; registar apenas identificadores, data e resultado, nunca credenciais ou dados de clientes.
+3. Disponibilizar um backend e uma PostgreSQL exclusivamente de teste. Depois, configurar no ambiente **Preview** a ligacao desse backend e os segredos distintos de teste, mantendo a producao sem alteracoes.
+4. Informar quando os paineis estiverem autenticados e o ambiente isolado estiver disponivel; a validacao funcional publicada podera entao ser concluida sem tocar na producao.
+
+### Decisao de publicacao
+
+- **Publicacao em producao suspensa.** A autorizacao condicional nao pode ser activada enquanto os quatro bloqueios acima nao tiverem evidencia verificavel. Esta suspensao preserva documentos historicos, dados de clientes, seguranca entre empresas e a reversibilidade da base de dados.
