@@ -31,6 +31,7 @@ import { InvoiceQueryDto } from './dto/invoice-query.dto';
 import { CreateAdjustmentNoteDto } from './dto/create-adjustment-note.dto';
 import { calculateInvoiceAmounts } from './invoice-calculator';
 import { FiscalEnrollmentService } from '../fiscal-enrollment/fiscal-enrollment.service';
+import { InvoiceFinancialService } from './invoice-financial.service';
 
 type FiscalDocumentCode = 'FT' | 'PF' | 'NC' | 'ND';
 type AdjustmentDocumentCode = 'NC' | 'ND';
@@ -78,25 +79,23 @@ const SIMPLIFIED_IVA_SAFT_EXEMPTION_CODE = 'M00';
 
 @Injectable()
 export class InvoiceService {
-  private readonly logger =
-    new Logger(InvoiceService.name);
+  private readonly logger = new Logger(InvoiceService.name);
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly obligationsService: ObligationsService,
     private readonly fiscalEngineService: FiscalEngineService,
-    @Optional() private readonly fiscalSignatureService?: FiscalSignatureService,
+    @Optional()
+    private readonly fiscalSignatureService?: FiscalSignatureService,
     private readonly enrollments?: FiscalEnrollmentService,
+    private readonly financialService?: InvoiceFinancialService,
   ) {}
 
   // ============================================================
   // CRIAR FACTURA
   // ============================================================
 
-  async create(
-    tenantId: string,
-    dto: CreateInvoiceDto,
-  ) {
+  async create(tenantId: string, dto: CreateInvoiceDto) {
     return this.createDocument(tenantId, dto, InvoiceDocumentType.NORMAL);
   }
 
@@ -112,10 +111,7 @@ export class InvoiceService {
     return this.createAdjustmentNote(tenantId, dto, 'NC', actorUserId);
   }
 
-  async validateCreditNote(
-    tenantId: string,
-    dto: CreateAdjustmentNoteDto,
-  ) {
+  async validateCreditNote(tenantId: string, dto: CreateAdjustmentNoteDto) {
     return this.validateAdjustmentNote(tenantId, dto, 'NC');
   }
 
@@ -127,10 +123,7 @@ export class InvoiceService {
     return this.createAdjustmentNote(tenantId, dto, 'ND', actorUserId);
   }
 
-  async validateDebitNote(
-    tenantId: string,
-    dto: CreateAdjustmentNoteDto,
-  ) {
+  async validateDebitNote(tenantId: string, dto: CreateAdjustmentNoteDto) {
     return this.validateAdjustmentNote(tenantId, dto, 'ND');
   }
 
@@ -281,7 +274,8 @@ export class InvoiceService {
         if (previous && !previous.fiscalHash) {
           throw new ConflictException({
             code: 'LEGACY_UNSIGNED_DOCUMENT',
-            message: 'A série contém um documento anterior que precisa de revisão antes de continuar.',
+            message:
+              'A série contém um documento anterior que precisa de revisão antes de continuar.',
           });
         }
 
@@ -316,8 +310,7 @@ export class InvoiceService {
             rectifiesInvoiceId: sourceInvoice.id,
             adjustmentOperationId: dto.operationId,
             adjustmentValidationStatus: 'VALIDATED',
-            adjustmentValidationRuleVersion:
-              ADJUSTMENT_VALIDATION_RULE_VERSION,
+            adjustmentValidationRuleVersion: ADJUSTMENT_VALIDATION_RULE_VERSION,
             adjustmentValidatedAt: issuedAt,
             fiscalHash: signed.hash,
             fiscalHashControl: signed.hashControl,
@@ -371,6 +364,15 @@ export class InvoiceService {
             },
           },
         });
+
+        // A nota rectifica o saldo comercial, mas não cria tesouraria. O
+        // estado de liquidação da factura de origem é recalculado a partir de
+        // movimentos confirmados e das notas activas na mesma transacção.
+        await this.financialService?.reconcileInvoiceStatus(
+          tx,
+          tenantId,
+          sourceInvoice.id,
+        );
 
         return note;
       });
@@ -428,7 +430,8 @@ export class InvoiceService {
       this.hasCompleteAdjustmentLineDetails(item),
     );
     const sourceValuesComplete =
-      sourceDetailsComplete && this.hasConsistentAdjustmentSourceAmounts(sourceInvoice);
+      sourceDetailsComplete &&
+      this.hasConsistentAdjustmentSourceAmounts(sourceInvoice);
 
     if (!sourceValuesComplete) {
       return this.adjustmentRecoveryRequired(
@@ -464,9 +467,10 @@ export class InvoiceService {
     // As notas emitidas antes deste controlo não têm ligação à linha de
     // origem. Em vez de tentar reconstruir essa associação e alterar o
     // histórico, a emissão adicional fica bloqueada para revisão segura.
-    const hasUnlinkedHistoricalAdjustment = activeAdjustments.some((note) =>
-      note.items.length === 0 ||
-      note.items.some((item) => !item.sourceInvoiceItemId),
+    const hasUnlinkedHistoricalAdjustment = activeAdjustments.some(
+      (note) =>
+        note.items.length === 0 ||
+        note.items.some((item) => !item.sourceInvoiceItemId),
     );
     if (hasUnlinkedHistoricalAdjustment) {
       return this.adjustmentRecoveryRequired(
@@ -536,10 +540,9 @@ export class InvoiceService {
         continue;
       }
 
-      const quantity = new Prisma.Decimal(String(requestedQuantity)).toDecimalPlaces(
-        4,
-        Prisma.Decimal.ROUND_HALF_UP,
-      );
+      const quantity = new Prisma.Decimal(
+        String(requestedQuantity),
+      ).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
       const sourceQuantity = this.decimal(
         source.quantityAmount,
         source.quantity,
@@ -556,19 +559,14 @@ export class InvoiceService {
       const requestedUnitPrice = Number(
         requested.unitPrice ?? sourceUnitPrice.toNumber(),
       );
-      if (
-        !Number.isFinite(requestedUnitPrice) ||
-        requestedUnitPrice <= 0
-      ) {
+      if (!Number.isFinite(requestedUnitPrice) || requestedUnitPrice <= 0) {
         quantitiesValid = false;
         continue;
       }
-      const unitPrice = new Prisma.Decimal(String(requestedUnitPrice))
-        .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
-      if (
-        documentCode === 'NC' &&
-        unitPrice.greaterThan(sourceUnitPrice)
-      ) {
+      const unitPrice = new Prisma.Decimal(
+        String(requestedUnitPrice),
+      ).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+      if (documentCode === 'NC' && unitPrice.greaterThan(sourceUnitPrice)) {
         quantitiesValid = false;
         continue;
       }
@@ -585,10 +583,7 @@ export class InvoiceService {
         const availableQuantity = sourceQuantity
           .sub(previouslyCredited.quantity)
           .toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
-        const availableAmount = this.decimal(
-          source.totalAmount,
-          source.total,
-        )
+        const availableAmount = this.decimal(source.totalAmount, source.total)
           .sub(previouslyCredited.total)
           .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 
@@ -605,10 +600,9 @@ export class InvoiceService {
         }
       }
 
-      const taxRate = new Prisma.Decimal(source.taxRate?.toString() ?? '0').toDecimalPlaces(
-        6,
-        Prisma.Decimal.ROUND_HALF_UP,
-      );
+      const taxRate = new Prisma.Decimal(
+        source.taxRate?.toString() ?? '0',
+      ).toDecimalPlaces(6, Prisma.Decimal.ROUND_HALF_UP);
       const taxAmount = total
         .mul(taxRate)
         .div(100)
@@ -769,7 +763,9 @@ export class InvoiceService {
 
     if (
       !this.sameMoney(
-        quantity.mul(unitPrice).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
+        quantity
+          .mul(unitPrice)
+          .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
         total,
       ) ||
       !this.sameMoney(
@@ -793,7 +789,10 @@ export class InvoiceService {
     sourceInvoice: AdjustmentSourceInvoice,
   ): boolean {
     if (
-      !this.hasRecordedAmount(sourceInvoice.subtotalAmount, sourceInvoice.subtotal) ||
+      !this.hasRecordedAmount(
+        sourceInvoice.subtotalAmount,
+        sourceInvoice.subtotal,
+      ) ||
       !this.hasRecordedAmount(sourceInvoice.ivaAmount, sourceInvoice.iva) ||
       !this.hasRecordedAmount(
         sourceInvoice.withholdingTaxAmount,
@@ -843,10 +842,7 @@ export class InvoiceService {
   }
 
   private sameMoney(left: Prisma.Decimal, right: Prisma.Decimal): boolean {
-    return left
-      .sub(right)
-      .abs()
-      .lessThanOrEqualTo(new Prisma.Decimal('0.01'));
+    return left.sub(right).abs().lessThanOrEqualTo(new Prisma.Decimal('0.01'));
   }
 
   async convertProForma(tenantId: string, proFormaId: string) {
@@ -899,38 +895,32 @@ export class InvoiceService {
   ) {
     const fiscalDocumentCode: FiscalDocumentCode =
       documentType === InvoiceDocumentType.PRO_FORMA ? 'PF' : 'FT';
-    const tenant =
-      await this.prisma.tenant.findUnique({
-        where: {
-          id: tenantId,
-        },
+    const tenant = await this.prisma.tenant.findUnique({
+      where: {
+        id: tenantId,
+      },
 
-        select: {
-          id: true,
-          name: true,
-          nif: true,
-          retentionRate: true,
-        },
-      });
+      select: {
+        id: true,
+        name: true,
+        nif: true,
+        retentionRate: true,
+      },
+    });
 
     if (!tenant) {
-      throw new NotFoundException(
-        'Empresa não encontrada.',
-      );
+      throw new NotFoundException('Empresa não encontrada.');
     }
 
-    const client =
-      await this.prisma.client.findFirst({
-        where: {
-          id: dto.clientId,
-          tenantId,
-        },
-      });
+    const client = await this.prisma.client.findFirst({
+      where: {
+        id: dto.clientId,
+        tenantId,
+      },
+    });
 
     if (!client) {
-      throw new NotFoundException(
-        'Cliente não encontrado.',
-      );
+      throw new NotFoundException('Cliente não encontrado.');
     }
 
     if (!Array.isArray(dto.items) || dto.items.length === 0) {
@@ -966,9 +956,13 @@ export class InvoiceService {
       );
     }
 
-    const productsById = new Map(products.map((product) => [product.id, product]));
+    const productsById = new Map(
+      products.map((product) => [product.id, product]),
+    );
     const normalizedItems = dto.items.map((item) => {
-      const product = item.productId ? productsById.get(item.productId) : undefined;
+      const product = item.productId
+        ? productsById.get(item.productId)
+        : undefined;
       return {
         productId: product?.id ?? null,
         productName: product?.name ?? item.productName.trim(),
@@ -977,7 +971,10 @@ export class InvoiceService {
           ? Number(product.priceAmount?.toString() ?? product.price)
           : item.unitPrice,
         unit: product?.unit ?? item.unit ?? 'UN',
-        electronicOperationType: product?.electronicOperationType ?? item.electronicOperationType ?? null,
+        electronicOperationType:
+          product?.electronicOperationType ??
+          item.electronicOperationType ??
+          null,
       };
     });
 
@@ -1016,13 +1013,15 @@ export class InvoiceService {
 
     const issuedAt = new Date();
     const dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
-    const ivaEnrollment = documentType === InvoiceDocumentType.NORMAL
-      ? await this.enrollments?.resolve(tenantId, TaxType.IVA, issuedAt)
-      : null;
+    const ivaEnrollment =
+      documentType === InvoiceDocumentType.NORMAL
+        ? await this.enrollments?.resolve(tenantId, TaxType.IVA, issuedAt)
+        : null;
     if (documentType === InvoiceDocumentType.NORMAL && !ivaEnrollment) {
       throw new BadRequestException({
         code: 'IVA_ENROLLMENT_REQUIRED',
-        message: 'É necessário um enquadramento IVA vigente na data de emissão da factura.',
+        message:
+          'É necessário um enquadramento IVA vigente na data de emissão da factura.',
         rate: null,
         ratePercent: null,
         iva: null,
@@ -1091,14 +1090,10 @@ export class InvoiceService {
     // configurada para retenção.
     // ==========================================================
 
-    const configuredRetentionRate =
-      this.number(
-        tenant.retentionRate,
-      );
+    const configuredRetentionRate = this.number(tenant.retentionRate);
 
     const retentionRate =
-      documentType === InvoiceDocumentType.NORMAL &&
-      configuredRetentionRate > 0
+      documentType === InvoiceDocumentType.NORMAL && configuredRetentionRate > 0
         ? configuredRetentionRate / 100
         : 0;
 
@@ -1146,31 +1141,25 @@ export class InvoiceService {
     const data = {
       tenantId,
 
-      clientId:
-        dto.clientId,
+      clientId: dto.clientId,
 
       subtotal,
 
-      subtotalAmount:
-        calculation.subtotal,
+      subtotalAmount: calculation.subtotal,
 
       iva,
 
-      ivaAmount:
-        calculation.iva,
+      ivaAmount: calculation.iva,
 
       withholdingTax,
 
-      withholdingTaxAmount:
-        calculation.withholdingTax,
+      withholdingTaxAmount: calculation.withholdingTax,
 
       total,
 
-      totalAmount:
-        calculation.total,
+      totalAmount: calculation.total,
 
-      taxRuleVersion:
-        vatPolicy.ruleVersion,
+      taxRuleVersion: vatPolicy.ruleVersion,
 
       taxCalculationStatus:
         documentType === InvoiceDocumentType.PRO_FORMA
@@ -1186,12 +1175,9 @@ export class InvoiceService {
 
       fiscalSeries,
 
-      fiscalYear:
-        year,
+      fiscalYear: year,
 
-      sourceProFormaId:
-        sourceProFormaId ??
-        null,
+      sourceProFormaId: sourceProFormaId ?? null,
 
       dueDate,
 
@@ -1201,76 +1187,59 @@ export class InvoiceService {
 
       notes: documentNotes || null,
 
-      status:
-        'PENDING' as const,
+      status: 'PENDING' as const,
 
       items: {
-        create:
-          normalizedItems.map(
-            (item, index) => ({
-              productId:
-                item.productId,
+        create: normalizedItems.map((item, index) => ({
+          productId: item.productId,
 
-              productName:
-                item.productName.trim(),
+          productName: item.productName.trim(),
 
-              quantity:
-                calculation.lines[index].quantity.toNumber(),
+          quantity: calculation.lines[index].quantity.toNumber(),
 
-              quantityAmount:
-                calculation.lines[index].quantity,
+          quantityAmount: calculation.lines[index].quantity,
 
-              unitPrice:
-                calculation.lines[index].unitPrice.toNumber(),
+          unitPrice: calculation.lines[index].unitPrice.toNumber(),
 
-              unitPriceAmount:
-                calculation.lines[index].unitPrice,
+          unitPriceAmount: calculation.lines[index].unitPrice,
 
-              total:
-                calculation.lines[index].total.toNumber(),
+          total: calculation.lines[index].total.toNumber(),
 
-              totalAmount:
-                calculation.lines[index].total,
+          totalAmount: calculation.lines[index].total,
 
-              unit:
-                item.unit,
+          unit: item.unit,
 
-              electronicOperationType:
-                item.electronicOperationType,
+          electronicOperationType: item.electronicOperationType,
 
-              taxType:
-                documentType === InvoiceDocumentType.NORMAL ? 'IVA' : null,
+          taxType: documentType === InvoiceDocumentType.NORMAL ? 'IVA' : null,
 
-              taxCode:
-                documentType !== InvoiceDocumentType.NORMAL
-                  ? null
-                  : simplifiedInvoice
-                    ? SIMPLIFIED_IVA_SAFT_TAX_CODE
-                    : 'NOR',
+          taxCode:
+            documentType !== InvoiceDocumentType.NORMAL
+              ? null
+              : simplifiedInvoice
+                ? SIMPLIFIED_IVA_SAFT_TAX_CODE
+                : 'NOR',
 
-              taxRate:
-                documentType === InvoiceDocumentType.NORMAL
-                  ? new Prisma.Decimal(String(ivaRate)).mul(100)
-                  : null,
+          taxRate:
+            documentType === InvoiceDocumentType.NORMAL
+              ? new Prisma.Decimal(String(ivaRate)).mul(100)
+              : null,
 
-              taxAmount:
-                documentType === InvoiceDocumentType.NORMAL
-                  ? calculation.lines[index].total
-                      .mul(new Prisma.Decimal(String(ivaRate)))
-                      .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
-                  : null,
+          taxAmount:
+            documentType === InvoiceDocumentType.NORMAL
+              ? calculation.lines[index].total
+                  .mul(new Prisma.Decimal(String(ivaRate)))
+                  .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
+              : null,
 
-              taxExemptionCode:
-                simplifiedInvoice
-                  ? SIMPLIFIED_IVA_SAFT_EXEMPTION_CODE
-                  : null,
+          taxExemptionCode: simplifiedInvoice
+            ? SIMPLIFIED_IVA_SAFT_EXEMPTION_CODE
+            : null,
 
-              taxExemptionReason:
-                simplifiedInvoice
-                  ? SIMPLIFIED_IVA_INVOICE_MENTION
-                  : null,
-            }),
-          ),
+          taxExemptionReason: simplifiedInvoice
+            ? SIMPLIFIED_IVA_INVOICE_MENTION
+            : null,
+        })),
       },
     };
 
@@ -1279,86 +1248,87 @@ export class InvoiceService {
     // ==========================================================
 
     try {
-      const invoice = await this.prisma.$transaction(
-        async (tx) => {
-          const lockKey = `${tenantId}:${year}`;
+      const invoice = await this.prisma.$transaction(async (tx) => {
+        const lockKey = `${tenantId}:${year}`;
 
-          await tx.$queryRaw`
+        await tx.$queryRaw`
             SELECT pg_advisory_xact_lock(
               hashtextextended(${lockKey}, 0)
             )::text AS lock
           `;
 
-          const fiscalIdentity = await this.getNextFiscalDocumentIdentity(
-            tx,
-            tenantId,
-            year,
-            fiscalDocumentCode,
-          );
+        const fiscalIdentity = await this.getNextFiscalDocumentIdentity(
+          tx,
+          tenantId,
+          year,
+          fiscalDocumentCode,
+        );
 
-          let signature:
-            | {
-                fiscalHash: string;
-                fiscalHashControl: string;
-                signatureKeyVersion: number;
-                previousFiscalHash: string | null;
-              }
-            | Record<string, never> = {};
+        let signature:
+          | {
+              fiscalHash: string;
+              fiscalHashControl: string;
+              signatureKeyVersion: number;
+              previousFiscalHash: string | null;
+            }
+          | Record<string, never> = {};
 
-          if (documentType === InvoiceDocumentType.NORMAL) {
-            if (!this.fiscalSignatureService) {
-              throw new ServiceUnavailableException({
-                code: 'FISCAL_SIGNATURE_NOT_CONFIGURED',
-                message: 'O serviço de assinatura fiscal não está disponível.',
-              });
-            }
-            const previous = await tx.invoice.findFirst({
-              where: {
-                tenantId,
-                fiscalDocumentType: fiscalDocumentCode,
-                fiscalSeries,
-                fiscalYear: year,
-              },
-              orderBy: { fiscalSequence: 'desc' },
-              select: { fiscalHash: true },
+        if (documentType === InvoiceDocumentType.NORMAL) {
+          if (!this.fiscalSignatureService) {
+            throw new ServiceUnavailableException({
+              code: 'FISCAL_SIGNATURE_NOT_CONFIGURED',
+              message: 'O serviço de assinatura fiscal não está disponível.',
             });
-            if (previous && !previous.fiscalHash) {
-              throw new ConflictException({
-                code: 'LEGACY_UNSIGNED_DOCUMENT',
-                message: 'A série contém um documento anterior sem assinatura fiscal persistida. A emissão foi bloqueada para não quebrar a cadeia.',
-              });
-            }
-            const signed = this.fiscalSignatureService.sign({
-              invoiceDate: issuedAt,
-              systemEntryDate: issuedAt,
-              invoiceNo: fiscalIdentity.invoiceNumber,
-              grossTotal: calculation.total.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toFixed(2),
-              previousHash: previous?.fiscalHash ?? null,
-            });
-            signature = {
-              fiscalHash: signed.hash,
-              fiscalHashControl: signed.hashControl,
-              signatureKeyVersion: signed.keyVersion,
-              previousFiscalHash: previous?.fiscalHash ?? null,
-            };
           }
-
-          return tx.invoice.create({
-            data: {
-              ...data,
-              invoiceNumber: fiscalIdentity.invoiceNumber,
-              fiscalSeries: fiscalIdentity.fiscalSeries,
-              fiscalSequence: fiscalIdentity.fiscalSequence,
-              ...signature,
+          const previous = await tx.invoice.findFirst({
+            where: {
+              tenantId,
+              fiscalDocumentType: fiscalDocumentCode,
+              fiscalSeries,
+              fiscalYear: year,
             },
-
-            include: {
-              client: true,
-              items: true,
-            },
+            orderBy: { fiscalSequence: 'desc' },
+            select: { fiscalHash: true },
           });
-        },
-      );
+          if (previous && !previous.fiscalHash) {
+            throw new ConflictException({
+              code: 'LEGACY_UNSIGNED_DOCUMENT',
+              message:
+                'A série contém um documento anterior sem assinatura fiscal persistida. A emissão foi bloqueada para não quebrar a cadeia.',
+            });
+          }
+          const signed = this.fiscalSignatureService.sign({
+            invoiceDate: issuedAt,
+            systemEntryDate: issuedAt,
+            invoiceNo: fiscalIdentity.invoiceNumber,
+            grossTotal: calculation.total
+              .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
+              .toFixed(2),
+            previousHash: previous?.fiscalHash ?? null,
+          });
+          signature = {
+            fiscalHash: signed.hash,
+            fiscalHashControl: signed.hashControl,
+            signatureKeyVersion: signed.keyVersion,
+            previousFiscalHash: previous?.fiscalHash ?? null,
+          };
+        }
+
+        return tx.invoice.create({
+          data: {
+            ...data,
+            invoiceNumber: fiscalIdentity.invoiceNumber,
+            fiscalSeries: fiscalIdentity.fiscalSeries,
+            fiscalSequence: fiscalIdentity.fiscalSequence,
+            ...signature,
+          },
+
+          include: {
+            client: true,
+            items: true,
+          },
+        });
+      });
 
       if (documentType === InvoiceDocumentType.NORMAL) {
         await this.syncFiscalObligations(tenantId);
@@ -1367,9 +1337,9 @@ export class InvoiceService {
       return invoice;
     } catch (error: unknown) {
       if (
-        error instanceof
-          Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002' && sourceProFormaId
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002' &&
+        sourceProFormaId
       ) {
         const existing = await this.prisma.invoice.findFirst({
           where: { tenantId, sourceProFormaId },
@@ -1397,15 +1367,10 @@ export class InvoiceService {
   // SINCRONIZAR OBRIGAÇÕES
   // ============================================================
 
-  private async syncFiscalObligations(
-    tenantId: string,
-  ) {
+  private async syncFiscalObligations(tenantId: string) {
     try {
       await this.fiscalEngineService.syncTenant(tenantId);
-      const result =
-        await this.obligationsService.syncCompany(
-          tenantId,
-        );
+      const result = await this.obligationsService.syncCompany(tenantId);
 
       this.logger.log(
         `Obrigações fiscais sincronizadas após alteração de factura. Tenant: ${tenantId}`,
@@ -1424,9 +1389,7 @@ export class InvoiceService {
 
       this.logger.error(
         `Falha ao sincronizar obrigações após factura do tenant ${tenantId}.`,
-        error instanceof Error
-          ? error.stack
-          : String(error),
+        error instanceof Error ? error.stack : String(error),
       );
 
       return null;
@@ -1509,10 +1472,7 @@ export class InvoiceService {
     }
 
     return {
-      OR: [
-        { fiscalDocumentType: 'FT' },
-        { fiscalDocumentType: null },
-      ],
+      OR: [{ fiscalDocumentType: 'FT' }, { fiscalDocumentType: null }],
     };
   }
 
@@ -1540,8 +1500,7 @@ export class InvoiceService {
       },
 
       orderBy: {
-        createdAt:
-          'desc',
+        createdAt: 'desc',
       },
     });
   }
@@ -1562,13 +1521,28 @@ export class InvoiceService {
       AND: [
         documentFilter,
         ...(search
-          ? [{
-              OR: [
-              { invoiceNumber: { contains: search, mode: 'insensitive' as const } },
-              { client: { name: { contains: search, mode: 'insensitive' as const } } },
-              { client: { nif: { contains: search, mode: 'insensitive' as const } } },
-              ],
-            }]
+          ? [
+              {
+                OR: [
+                  {
+                    invoiceNumber: {
+                      contains: search,
+                      mode: 'insensitive' as const,
+                    },
+                  },
+                  {
+                    client: {
+                      name: { contains: search, mode: 'insensitive' as const },
+                    },
+                  },
+                  {
+                    client: {
+                      nif: { contains: search, mode: 'insensitive' as const },
+                    },
+                  },
+                ],
+              },
+            ]
           : []),
       ],
     };
@@ -1657,33 +1631,27 @@ export class InvoiceService {
   // BUSCAR UMA
   // ============================================================
 
-  async findOne(
-    tenantId: string,
-    id: string,
-  ) {
-    const invoice =
-      await this.prisma.invoice.findFirst({
-        where: {
-          id,
-          tenantId,
-        },
+  async findOne(tenantId: string, id: string) {
+    const invoice = await this.prisma.invoice.findFirst({
+      where: {
+        id,
+        tenantId,
+      },
 
-        include: {
-          client: true,
-          items: { include: { product: true } },
-          convertedInvoice: {
-            select: {
-              id: true,
-              invoiceNumber: true,
-            },
+      include: {
+        client: true,
+        items: { include: { product: true } },
+        convertedInvoice: {
+          select: {
+            id: true,
+            invoiceNumber: true,
           },
         },
-      });
+      },
+    });
 
     if (!invoice) {
-      throw new NotFoundException(
-        'Factura não encontrada.',
-      );
+      throw new NotFoundException('Factura não encontrada.');
     }
 
     const rectifiedInvoice = invoice.rectifiesInvoiceId
@@ -1702,7 +1670,8 @@ export class InvoiceService {
 
     const rectificationNotes =
       invoice.documentType === InvoiceDocumentType.NORMAL &&
-      (invoice.fiscalDocumentType === 'FT' || invoice.fiscalDocumentType === null)
+      (invoice.fiscalDocumentType === 'FT' ||
+        invoice.fiscalDocumentType === null)
         ? await this.prisma.invoice.findMany({
             where: {
               tenantId,
@@ -1725,10 +1694,19 @@ export class InvoiceService {
           })
         : [];
 
+    const financialSummary =
+      this.financialService &&
+      invoice.documentType === InvoiceDocumentType.NORMAL &&
+      (invoice.fiscalDocumentType === 'FT' ||
+        invoice.fiscalDocumentType === null)
+        ? await this.financialService.getInvoiceFinancialSummary(tenantId, id)
+        : null;
+
     return {
       ...invoice,
       rectifiedInvoice,
       rectificationNotes,
+      financialSummary,
     };
   }
 
@@ -1736,23 +1714,16 @@ export class InvoiceService {
   // MARCAR COMO PAGA
   // ============================================================
 
-  async markAsPaid(
-    tenantId: string,
-    id: string,
-    actorUserId?: string,
-  ) {
-    const invoice =
-      await this.prisma.invoice.findFirst({
-        where: {
-          id,
-          tenantId,
-        },
-      });
+  async markAsPaid(tenantId: string, id: string, actorUserId?: string) {
+    const invoice = await this.prisma.invoice.findFirst({
+      where: {
+        id,
+        tenantId,
+      },
+    });
 
     if (!invoice) {
-      throw new NotFoundException(
-        'Factura não encontrada.',
-      );
+      throw new NotFoundException('Factura não encontrada.');
     }
 
     if (invoice.documentType === InvoiceDocumentType.PRO_FORMA) {
@@ -1770,126 +1741,60 @@ export class InvoiceService {
       );
     }
 
-    if (
-      invoice.status ===
-      'CANCELLED'
-    ) {
+    if (invoice.status === 'CANCELLED') {
       throw new BadRequestException(
         'Uma factura cancelada não pode ser marcada como paga.',
       );
     }
 
-    if (
-      invoice.status ===
-      'PAID'
-    ) {
-      return this.findOne(
-        tenantId,
-        id,
+    if (invoice.status === 'PAID') {
+      return this.findOne(tenantId, id);
+    }
+
+    if (!this.financialService) {
+      throw new ServiceUnavailableException(
+        'O registo financeiro não está disponível neste momento.',
       );
     }
 
-    const transition = await this.prisma.$transaction(async (tx) => {
-      const result = await tx.invoice.updateMany({
-        where: {
-          id: invoice.id,
-          tenantId,
-          status: 'PENDING',
-        },
-
-        data: {
-          status: 'PAID',
-        },
-      });
-
-      if (result.count > 0) {
-        await tx.auditLog.create({
-          data: {
-            tenantId,
-            userId: actorUserId ?? null,
-            action: 'INVOICE_MARKED_PAID',
-            entity: 'Invoice',
-            entityId: invoice.id,
-            oldData: { status: 'PENDING' },
-            newData: { status: 'PAID' },
-          },
-        });
-      }
-
-      return result;
-    });
-
-    if (transition.count === 0) {
-      const current = await this.findOne(
-        tenantId,
-        id,
-      );
-
-      if (current.status === 'CANCELLED') {
-        throw new BadRequestException(
-          'Uma factura cancelada não pode ser marcada como paga.',
-        );
-      }
-
-      return current;
-    }
-
-    /*
-     * A factura agora está PAID.
-     *
-     * Sincronizamos novamente para manter o estado fiscal
-     * actualizado.
-     */
-    await this.syncFiscalObligations(
-      tenantId,
-    );
-
-    return this.findOne(
+    // A confirmação manual de liquidação passa a criar um recebimento
+    // auditável. Assim, o estado PAID nunca é actualizado apenas por uma nota
+    // fiscal ou por uma alteração de estado sem movimento financeiro.
+    await this.financialService.markAsPaidWithConfirmedReceipt(
       tenantId,
       id,
+      actorUserId,
     );
+
+    await this.syncFiscalObligations(tenantId);
+
+    return this.findOne(tenantId, id);
   }
 
   // ============================================================
   // CANCELAR
   // ============================================================
 
-  async cancel(
-    tenantId: string,
-    id: string,
-    actorUserId?: string,
-  ) {
-    const invoice =
-      await this.prisma.invoice.findFirst({
-        where: {
-          id,
-          tenantId,
-        },
-      });
+  async cancel(tenantId: string, id: string, actorUserId?: string) {
+    const invoice = await this.prisma.invoice.findFirst({
+      where: {
+        id,
+        tenantId,
+      },
+    });
 
     if (!invoice) {
-      throw new NotFoundException(
-        'Factura não encontrada.',
-      );
+      throw new NotFoundException('Factura não encontrada.');
     }
 
-    if (
-      invoice.status ===
-      'PAID'
-    ) {
+    if (invoice.status === 'PAID') {
       throw new BadRequestException(
         'Uma factura paga não pode ser cancelada directamente.',
       );
     }
 
-    if (
-      invoice.status ===
-      'CANCELLED'
-    ) {
-      return this.findOne(
-        tenantId,
-        id,
-      );
+    if (invoice.status === 'CANCELLED') {
+      return this.findOne(tenantId, id);
     }
 
     const transition = await this.prisma.$transaction(async (tx) => {
@@ -1945,16 +1850,21 @@ export class InvoiceService {
             newData: { status: 'CANCELLED' },
           },
         });
+
+        if (invoice.rectifiesInvoiceId) {
+          await this.financialService?.reconcileInvoiceStatus(
+            tx,
+            tenantId,
+            invoice.rectifiesInvoiceId,
+          );
+        }
       }
 
       return result;
     });
 
     if (transition.count === 0) {
-      const current = await this.findOne(
-        tenantId,
-        id,
-      );
+      const current = await this.findOne(tenantId, id);
 
       if (current.status === 'PAID') {
         throw new BadRequestException(
@@ -1971,196 +1881,49 @@ export class InvoiceService {
     // A factura cancelada é excluída pelo ObligationsService.
     // ==========================================================
 
-    await this.syncFiscalObligations(
-      tenantId,
-    );
+    await this.syncFiscalObligations(tenantId);
 
-    return this.findOne(
-      tenantId,
-      id,
-    );
+    return this.findOne(tenantId, id);
   }
 
   // ============================================================
   // ESTATÍSTICAS
   // ============================================================
 
-  async getDashboardStats(
-    tenantId: string,
-  ) {
-    const invoices =
-      await this.prisma.invoice.findMany({
-        where: {
-          tenantId,
-          documentType: InvoiceDocumentType.NORMAL,
-        },
-
-        select: {
-          id: true,
-          status: true,
-          fiscalDocumentType: true,
-          rectifiesInvoiceId: true,
-          total: true,
-          totalAmount: true,
-        },
-      });
-
-    const commercialInvoices = invoices.filter(
-      (invoice) =>
-        invoice.fiscalDocumentType === 'FT' ||
-        invoice.fiscalDocumentType === null,
-    );
-    const totalInvoices = commercialInvoices.length;
-
-    const paid =
-      commercialInvoices.filter(
-        (invoice) =>
-          invoice.status ===
-          'PAID',
+  async getDashboardStats(tenantId: string) {
+    if (!this.financialService) {
+      throw new ServiceUnavailableException(
+        'O resumo financeiro não está disponível neste momento.',
       );
-
-    const pending =
-      commercialInvoices.filter(
-        (invoice) =>
-          invoice.status ===
-          'PENDING',
-      );
-
-    const cancelled =
-      commercialInvoices.filter(
-        (invoice) =>
-          invoice.status ===
-          'CANCELLED',
-      );
-
-    const sumDocuments = (
-      entries: typeof invoices,
-    ) => entries.reduce(
-      (sum, invoice) => {
-        const sign = invoice.fiscalDocumentType === 'NC' ? -1 : 1;
-        return sum.add(
-          this.decimal(invoice.totalAmount, invoice.total).mul(sign),
-        );
-      },
-      new Prisma.Decimal(0),
-    ).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
-
-    // Uma nota não é um pagamento por si só, mas altera o saldo da factura
-    // que rectifica. Crédito sobre factura paga reduz o recebido; débito de
-    // factura paga passa a ser valor pendente. Para facturas pendentes, as
-    // duas notas ajustam directamente o valor ainda por liquidar.
-    const sourceInvoicesById = new Map(
-      commercialInvoices.map((invoice) => [invoice.id, invoice]),
-    );
-    let revenueReceivedAmount = sumDocuments(paid);
-    let revenuePendingAmount = sumDocuments(pending);
-    for (const adjustment of invoices) {
-      if (
-        adjustment.status === 'CANCELLED' ||
-        (adjustment.fiscalDocumentType !== 'NC' &&
-          adjustment.fiscalDocumentType !== 'ND')
-      ) {
-        continue;
-      }
-
-      const source = adjustment.rectifiesInvoiceId
-        ? sourceInvoicesById.get(adjustment.rectifiesInvoiceId)
-        : null;
-      if (!source || source.status === 'CANCELLED') continue;
-
-      const adjustmentAmount = this.decimal(
-        adjustment.totalAmount,
-        adjustment.total,
-      );
-      const signedAdjustment =
-        adjustment.fiscalDocumentType === 'NC'
-          ? adjustmentAmount.negated()
-          : adjustmentAmount;
-
-      if (
-        source.status === 'PAID' &&
-        adjustment.fiscalDocumentType === 'NC'
-      ) {
-        revenueReceivedAmount = revenueReceivedAmount.add(signedAdjustment);
-      } else {
-        revenuePendingAmount = revenuePendingAmount.add(signedAdjustment);
-      }
     }
-    revenueReceivedAmount = revenueReceivedAmount.toDecimalPlaces(
-      2,
-      Prisma.Decimal.ROUND_HALF_UP,
-    );
-    revenuePendingAmount = revenuePendingAmount.toDecimalPlaces(
-      2,
-      Prisma.Decimal.ROUND_HALF_UP,
-    );
-    const totalInvoicedAmount = sumDocuments(
-      invoices.filter((invoice) => invoice.status !== 'CANCELLED'),
-    );
 
-    return {
-      totalInvoices,
-
-      paidInvoices:
-        paid.length,
-
-      pendingInvoices:
-        pending.length,
-
-      cancelledInvoices:
-        cancelled.length,
-
-      revenueReceived:
-        revenueReceivedAmount.toNumber(),
-
-      revenueReceivedAmount:
-        revenueReceivedAmount.toFixed(2),
-
-      revenuePending:
-        revenuePendingAmount.toNumber(),
-
-      revenuePendingAmount:
-        revenuePendingAmount.toFixed(2),
-
-      totalInvoiced:
-        totalInvoicedAmount.toNumber(),
-
-      totalInvoicedAmount:
-        totalInvoicedAmount.toFixed(2),
-    };
+    return this.financialService.getTenantFinancialSummary(tenantId);
   }
 
   // ============================================================
   // PDF
   // ============================================================
 
-  async generatePdf(
-    tenantId: string,
-    id: string,
-    res: Response,
-  ) {
-    const invoice =
-      await this.prisma.invoice.findFirst({
-        where: {
-          id,
-          tenantId,
-        },
+  async generatePdf(tenantId: string, id: string, res: Response) {
+    const invoice = await this.prisma.invoice.findFirst({
+      where: {
+        id,
+        tenantId,
+      },
 
-        include: {
-          client: true,
-          items: {
-            include: {
-              product: true,
-            },
+      include: {
+        client: true,
+        items: {
+          include: {
+            product: true,
           },
-          tenant: true,
         },
-      });
+        tenant: true,
+      },
+    });
 
     if (!invoice) {
-      throw new NotFoundException(
-        'Factura não encontrada.',
-      );
+      throw new NotFoundException('Factura não encontrada.');
     }
 
     const rectifiedInvoice = invoice.rectifiesInvoiceId
@@ -2175,10 +1938,7 @@ export class InvoiceService {
 
     const doc = new PDFDocument({ size: 'A4', margin: 38, bufferPages: true });
 
-    res.setHeader(
-      'Content-Type',
-      'application/pdf',
-    );
+    res.setHeader('Content-Type', 'application/pdf');
 
     res.setHeader(
       'Content-Disposition',
@@ -2199,17 +1959,10 @@ export class InvoiceService {
   // NUMBER
   // ============================================================
 
-  private number(
-    value: any,
-  ): number {
-    const result =
-      Number(value);
+  private number(value: any): number {
+    const result = Number(value);
 
-    return Number.isFinite(
-      result,
-    )
-      ? result
-      : 0;
+    return Number.isFinite(result) ? result : 0;
   }
 
   private decimal(
@@ -2225,38 +1978,19 @@ export class InvoiceService {
   // ROUND
   // ============================================================
 
-  private round(
-    value: number,
-  ): number {
-    return (
-      Math.round(
-        (
-          value +
-          Number.EPSILON
-        ) *
-          100,
-      ) / 100
-    );
+  private round(value: number): number {
+    return Math.round((value + Number.EPSILON) * 100) / 100;
   }
 
   // ============================================================
   // FORMATAÇÃO DE DINHEIRO
   // ============================================================
 
-  private formatMoney(
-    value: any,
-  ): string {
-    return this.number(
-      value,
-    ).toLocaleString(
-      'pt-AO',
-      {
-        minimumFractionDigits:
-          2,
+  private formatMoney(value: any): string {
+    return this.number(value).toLocaleString('pt-AO', {
+      minimumFractionDigits: 2,
 
-        maximumFractionDigits:
-          2,
-      },
-    );
+      maximumFractionDigits: 2,
+    });
   }
 }

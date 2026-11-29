@@ -4,11 +4,13 @@ import { InvoiceDocumentType, ObligationStatus } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { FiscalObligationEligibilityService } from '../fiscal-obligation-eligibility/fiscal-obligation-eligibility.service';
+import { InvoiceFinancialService } from '../invoice/invoice-financial.service';
 
 @Injectable()
 export class DashboardService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly invoiceFinancial: InvoiceFinancialService,
     private readonly eligibility: FiscalObligationEligibilityService = new FiscalObligationEligibilityService(
       prisma,
     ),
@@ -29,10 +31,7 @@ export class DashboardService {
     const commercialInvoiceWhere = {
       tenantId,
       documentType: InvoiceDocumentType.NORMAL,
-      OR: [
-        { fiscalDocumentType: 'FT' },
-        { fiscalDocumentType: null },
-      ],
+      OR: [{ fiscalDocumentType: 'FT' }, { fiscalDocumentType: null }],
     };
 
     // ==========================================================
@@ -53,8 +52,7 @@ export class DashboardService {
       pendingInvoiceCount,
       clientCount,
       productCount,
-      paidInvoiceRevenue,
-      creditsAgainstPaidInvoices,
+      invoiceFinancialSummary,
       loadedObligations,
       declarations,
       revenues,
@@ -129,35 +127,9 @@ export class DashboardService {
       // FACTURAÇÃO REAL DAS FACTURAS PAGAS
       // ========================================================
 
-      this.prisma.invoice.aggregate({
-        where: {
-          ...commercialInvoiceWhere,
-
-          status: 'PAID',
-        },
-
-        _sum: {
-          total: true,
-        },
-      }),
-
-      // Uma nota de crédito não é uma saída de caixa isolada, mas reduz o
-      // valor já recebido da factura paga que rectifica. As notas de débito
-      // permanecem pendentes até ao respectivo recebimento.
-      this.prisma.invoice.aggregate({
-        where: {
-          tenantId,
-          documentType: InvoiceDocumentType.NORMAL,
-          fiscalDocumentType: 'NC',
-          status: { not: 'CANCELLED' },
-          rectifiedInvoice: {
-            is: { status: 'PAID' },
-          },
-        },
-        _sum: {
-          total: true,
-        },
-      }),
+      // Uma nota fiscal muda o saldo comercial; tesouraria é apurada apenas
+      // pelos movimentos de recebimento, reembolso e compensação confirmados.
+      this.invoiceFinancial.getTenantFinancialSummary(tenantId),
 
       // ========================================================
       // OBRIGAÇÕES REAIS
@@ -530,11 +502,9 @@ export class DashboardService {
     // RECEITA REAL
     // ==========================================================
 
-    const totalRevenue = Math.max(
-      0,
-      this.number(paidInvoiceRevenue._sum.total) -
-        this.number(creditsAgainstPaidInvoices._sum.total),
-    );
+    // Receitas são caixa líquido confirmado. A facturação líquida e o saldo a
+    // receber seguem o resumo financeiro separado abaixo.
+    const totalRevenue = invoiceFinancialSummary.netReceipts;
 
     // ==========================================================
     // RECEITAS MENSAIS
@@ -911,6 +881,22 @@ export class DashboardService {
       metrics: {
         totalRevenue,
 
+        grossBilling: invoiceFinancialSummary.grossBilling,
+
+        netBilling: invoiceFinancialSummary.netBilling,
+
+        grossReceipts: invoiceFinancialSummary.grossReceipts,
+
+        refunds: invoiceFinancialSummary.refunds,
+
+        netReceipts: invoiceFinancialSummary.netReceipts,
+
+        accountsReceivable: invoiceFinancialSummary.accountsReceivable,
+
+        clientCredits: invoiceFinancialSummary.clientCredits,
+
+        additionalDebits: invoiceFinancialSummary.additionalDebits,
+
         pendingObligations: pendingFiscalObligations,
 
         totalObligations: totalFiscalObligations,
@@ -1027,6 +1013,26 @@ export class DashboardService {
 
       financial: {
         totalRevenue: this.round(totalRevenue),
+
+        grossBilling: this.round(invoiceFinancialSummary.grossBilling),
+
+        netBilling: this.round(invoiceFinancialSummary.netBilling),
+
+        grossReceipts: this.round(invoiceFinancialSummary.grossReceipts),
+
+        refunds: this.round(invoiceFinancialSummary.refunds),
+
+        netReceipts: this.round(invoiceFinancialSummary.netReceipts),
+
+        accountsReceivable: this.round(
+          invoiceFinancialSummary.accountsReceivable,
+        ),
+
+        clientCredits: this.round(invoiceFinancialSummary.clientCredits),
+
+        additionalDebits: this.round(invoiceFinancialSummary.additionalDebits),
+
+        legacyFinancialReview: invoiceFinancialSummary.legacyFinancialReview,
 
         totalTaxes: this.round(totalTaxes),
 

@@ -7,6 +7,7 @@
   Post,
   Query,
   Res,
+  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 
@@ -23,6 +24,12 @@ import {
 import { Roles } from '../common/decorators/roles.decorator';
 import { InvoiceQueryDto } from './dto/invoice-query.dto';
 import { CreateAdjustmentNoteDto } from './dto/create-adjustment-note.dto';
+import {
+  ApplyInvoiceCreditDto,
+  RegisterInvoiceReceiptDto,
+  RegisterInvoiceRefundDto,
+} from './dto/create-invoice-financial-movement.dto';
+import { InvoiceFinancialService } from './invoice-financial.service';
 
 const INVOICE_READ_ROLES = [
   UserRole.OWNER,
@@ -40,7 +47,10 @@ const INVOICE_WRITE_ROLES = [
 @Controller('invoice')
 @UseGuards(JwtAuthGuard)
 export class InvoiceController {
-  constructor(private readonly invoiceService: InvoiceService) {}
+  constructor(
+    private readonly invoiceService: InvoiceService,
+    private readonly financialService?: InvoiceFinancialService,
+  ) {}
 
   @Post()
   @Roles(...INVOICE_WRITE_ROLES)
@@ -109,6 +119,51 @@ export class InvoiceController {
     return this.invoiceService.convertProForma(user.tenantId, id);
   }
 
+  @Post(':id/receipts')
+  @Roles(...INVOICE_WRITE_ROLES)
+  registerReceipt(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+    @Body() dto: RegisterInvoiceReceiptDto,
+  ) {
+    return this.requireFinancialService().registerReceipt(
+      user.tenantId,
+      id,
+      dto,
+      user.userId,
+    );
+  }
+
+  @Post(':id/refunds')
+  @Roles(...INVOICE_WRITE_ROLES)
+  registerRefund(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+    @Body() dto: RegisterInvoiceRefundDto,
+  ) {
+    return this.requireFinancialService().registerRefund(
+      user.tenantId,
+      id,
+      dto,
+      user.userId,
+    );
+  }
+
+  @Post(':id/credit-applications')
+  @Roles(...INVOICE_WRITE_ROLES)
+  applyCredit(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+    @Body() dto: ApplyInvoiceCreditDto,
+  ) {
+    return this.requireFinancialService().applyCredit(
+      user.tenantId,
+      id,
+      dto,
+      user.userId,
+    );
+  }
+
   @Get()
   @Roles(...INVOICE_READ_ROLES)
   findAll(
@@ -130,6 +185,18 @@ export class InvoiceController {
   @Roles(...INVOICE_READ_ROLES)
   getDashboardStats(@CurrentUser() user: CurrentUserPayload) {
     return this.invoiceService.getDashboardStats(user.tenantId);
+  }
+
+  @Get(':id/financial-summary')
+  @Roles(...INVOICE_READ_ROLES)
+  getFinancialSummary(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+  ) {
+    return this.requireFinancialService().getInvoiceFinancialSummary(
+      user.tenantId,
+      id,
+    );
   }
 
   @Get(':id')
@@ -158,5 +225,14 @@ export class InvoiceController {
     @Res() res: Response,
   ) {
     return this.invoiceService.generatePdf(user.tenantId, id, res);
+  }
+
+  private requireFinancialService() {
+    if (!this.financialService) {
+      throw new ServiceUnavailableException(
+        'O serviço financeiro não está disponível neste momento.',
+      );
+    }
+    return this.financialService;
   }
 }

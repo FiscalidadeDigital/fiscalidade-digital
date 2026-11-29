@@ -11,7 +11,11 @@ import {
 } from '@/lib/fiscal-report-documents';
 
 import { getCompany } from '@/services/company';
-import { getInvoices } from '@/services/invoice';
+import {
+  getInvoiceDashboardStats,
+  getInvoices,
+  type InvoiceDashboardStats,
+} from '@/services/invoice';
 import { getEmployees } from '@/services/employee';
 
 import api from '@/services/api';
@@ -381,6 +385,9 @@ export default function ReportsPage() {
 
   const [payments, setPayments] = useState<Payment[]>([]);
 
+  const [invoiceFinancialSummary, setInvoiceFinancialSummary] =
+    useState<InvoiceDashboardStats | null>(null);
+
   const [loading, setLoading] = useState(true);
 
   const [refreshing, setRefreshing] = useState(false);
@@ -407,6 +414,7 @@ export default function ReportsPage() {
         getEmployees(),
         api.get('/obligations?readOnly=true'),
         api.get('/payments'),
+        getInvoiceDashboardStats(),
       ]);
 
       /* EMPRESA */
@@ -467,6 +475,14 @@ export default function ReportsPage() {
         console.error('Erro ao carregar pagamentos:', paymentsResult.reason);
 
         setPayments([]);
+      }
+
+      const invoiceFinancialResult = results[5];
+
+      if (invoiceFinancialResult.status === 'fulfilled') {
+        setInvoiceFinancialSummary(invoiceFinancialResult.value);
+      } else {
+        setInvoiceFinancialSummary(null);
       }
     } catch (err) {
       console.error('Erro ao carregar relatórios:', err);
@@ -560,8 +576,7 @@ export default function ReportsPage() {
     );
     const sourceYearInvoices =
       fiscalReportDocuments.sourceDocuments as Invoice[];
-    const yearInvoices =
-      fiscalReportDocuments.documentsForTotals as Invoice[];
+    const yearInvoices = fiscalReportDocuments.documentsForTotals as Invoice[];
     const cancelledInvoices =
       fiscalReportDocuments.cancelledDocuments as Invoice[];
 
@@ -829,6 +844,8 @@ export default function ReportsPage() {
      RENDER
   ======================================================= */
 
+  const financial = invoiceFinancialSummary;
+
   return (
     <DashboardLayout company={company}>
       <div className="min-h-full space-y-6 pb-10 print:space-y-4 print:bg-white">
@@ -997,6 +1014,49 @@ export default function ReportsPage() {
           </div>
         )}
 
+        {financial ? (
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Posição comercial actual
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Facturação e tesouraria são apresentadas separadamente.
+                  Compensações de crédito não são recebimentos novos.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-slate-400">
+                Saldos actuais
+              </span>
+            </div>
+            <dl className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {[
+                ['Facturação bruta', financial.grossBilling],
+                ['Facturação líquida', financial.netBilling],
+                ['Recebimentos brutos', financial.grossReceipts],
+                ['Reembolsos efectuados', financial.refunds],
+                ['Recebimentos líquidos', financial.netReceipts],
+                ['Valores a receber', financial.accountsReceivable],
+                ['Créditos de clientes', financial.clientCredits],
+                ['Débitos adicionais', financial.additionalDebits],
+              ].map(([label, value]) => (
+                <div
+                  key={String(label)}
+                  className="rounded-xl bg-slate-50 px-4 py-3"
+                >
+                  <dt className="text-xs font-semibold text-slate-500">
+                    {label}
+                  </dt>
+                  <dd className="mt-1 text-base font-bold tabular-nums text-slate-900">
+                    {formatAOA(numberValue(value))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ) : null}
+
         {/* =================================================
             KPI
         ================================================= */}
@@ -1014,12 +1074,12 @@ export default function ReportsPage() {
                 </div>
 
                 <span className="rounded-full bg-fd-accent-soft px-2.5 py-1 text-xs font-bold uppercase tracking-wider text-fd-accent">
-                  Receita
+                  Documentos
                 </span>
               </div>
 
               <p className="mt-5 text-xs font-bold uppercase tracking-wider text-slate-400">
-                Total facturado
+                Facturação líquida
               </p>
 
               <p className="mt-1 text-2xl font-black tracking-tight text-slate-950">
@@ -1051,12 +1111,12 @@ export default function ReportsPage() {
                 </div>
 
                 <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold uppercase tracking-wider text-emerald-600">
-                  Entradas
+                  Fiscal
                 </span>
               </div>
 
               <p className="mt-5 text-xs font-bold uppercase tracking-wider text-slate-400">
-                Pagamentos
+                Pagamentos fiscais
               </p>
 
               <p className="mt-1 text-2xl font-black tracking-tight text-slate-950">
@@ -1070,7 +1130,7 @@ export default function ReportsPage() {
 
                 <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600">
                   <ArrowUpRight size={14} />
-                  Recebidos
+                  Registados
                 </span>
               </div>
             </div>
@@ -1373,7 +1433,8 @@ export default function ReportsPage() {
                   {reportData.invoiceStatusData.map((item, index) => {
                     const percentage =
                       reportData.sourceYearInvoices.length > 0
-                        ? (item.value / reportData.sourceYearInvoices.length) * 100
+                        ? (item.value / reportData.sourceYearInvoices.length) *
+                          100
                         : 0;
 
                     return (

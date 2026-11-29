@@ -26,6 +26,77 @@ export type CreateInvoiceInput = {
 export type InvoiceStatus = 'PENDING' | 'PAID' | 'CANCELLED';
 export type InvoiceDocumentType = 'NORMAL' | 'PRO_FORMA';
 export type FiscalDocumentType = 'FT' | 'NC' | 'ND';
+export type InvoiceFinancialMovementType =
+  | 'RECEIPT'
+  | 'REFUND'
+  | 'CREDIT_APPLICATION';
+export type InvoiceFinancialPaymentMethod =
+  | 'BANK_TRANSFER'
+  | 'MULTICAIXA_TPA'
+  | 'CASH'
+  | 'OTHER';
+
+export type InvoiceFinancialHistoryEntry = {
+  id: string;
+  type: InvoiceFinancialMovementType;
+  status: 'CONFIRMED' | 'CANCELLED';
+  amount: number;
+  amountValue: string;
+  movementDate: string;
+  reference: string | null;
+  reason: string;
+  paymentMethod: InvoiceFinancialPaymentMethod | null;
+  operationId: string;
+  createdAt: string;
+  createdBy: { id: string; name: string } | null;
+  relatedInvoice: { id: string; invoiceNumber: string } | null;
+  direction: 'INCOMING' | 'OUTGOING';
+};
+
+export type InvoiceFinancialSummary = {
+  originalTotal: number;
+  originalTotalAmount: string;
+  creditNotes: number;
+  creditNotesAmount: string;
+  additionalDebits: number;
+  additionalDebitsAmount: string;
+  rectifiedTotal: number;
+  rectifiedTotalAmount: string;
+  grossReceipts: number;
+  grossReceiptsAmount: string;
+  refunds: number;
+  refundsAmount: string;
+  netReceipts: number;
+  netReceiptsAmount: string;
+  creditApplied: number;
+  creditAppliedAmount: string;
+  availableCredit: number;
+  availableCreditAmount: string;
+  accountsReceivable: number;
+  accountsReceivableAmount: string;
+  commercialBalance: number;
+  commercialBalanceAmount: string;
+  legacySettlement: boolean;
+  legacyFinancialReviewRequired: boolean;
+  history: InvoiceFinancialHistoryEntry[];
+};
+
+export type RegisterInvoiceCashMovementInput = {
+  operationId: string;
+  amount: number;
+  movementDate: string;
+  paymentMethod: InvoiceFinancialPaymentMethod;
+  reference?: string;
+  reason: string;
+};
+
+export type ApplyInvoiceCreditInput = {
+  operationId: string;
+  sourceInvoiceId: string;
+  amount: number;
+  movementDate: string;
+  reason: string;
+};
 
 export type CreateAdjustmentNoteInput = {
   operationId: string;
@@ -85,6 +156,7 @@ export type Invoice = {
   }>;
   sourceProFormaId?: string | null;
   convertedInvoice?: { id: string; invoiceNumber: string } | null;
+  financialSummary?: InvoiceFinancialSummary | null;
   status: InvoiceStatus;
   notes: string | null;
   createdAt: string;
@@ -125,6 +197,22 @@ export type InvoiceDashboardStats = {
   revenuePendingAmount?: string;
   totalInvoiced: number;
   totalInvoicedAmount?: string;
+  grossBilling?: number;
+  grossBillingAmount?: string;
+  netBilling?: number;
+  netBillingAmount?: string;
+  grossReceipts?: number;
+  grossReceiptsAmount?: string;
+  refunds?: number;
+  refundsAmount?: string;
+  netReceipts?: number;
+  netReceiptsAmount?: string;
+  accountsReceivable?: number;
+  accountsReceivableAmount?: string;
+  clientCredits?: number;
+  clientCreditsAmount?: string;
+  additionalDebits?: number;
+  additionalDebitsAmount?: string;
 };
 
 export type InvoicePage = {
@@ -248,6 +336,39 @@ export async function getInvoice(id: string): Promise<Invoice> {
 
 export async function markInvoicePaid(id: string): Promise<Invoice> {
   const response = await api.patch<Invoice>(`/invoice/${id}/pay`);
+  return response.data;
+}
+
+export async function registerInvoiceReceipt(
+  id: string,
+  data: RegisterInvoiceCashMovementInput,
+) {
+  const response = await api.post(`/invoice/${id}/receipts`, data);
+  return response.data;
+}
+
+export async function registerInvoiceRefund(
+  id: string,
+  data: RegisterInvoiceCashMovementInput,
+) {
+  const response = await api.post(`/invoice/${id}/refunds`, data);
+  return response.data;
+}
+
+export async function applyInvoiceCredit(
+  id: string,
+  data: ApplyInvoiceCreditInput,
+) {
+  const response = await api.post(`/invoice/${id}/credit-applications`, data);
+  return response.data;
+}
+
+export async function getInvoiceFinancialSummary(
+  id: string,
+): Promise<InvoiceFinancialSummary> {
+  const response = await api.get<InvoiceFinancialSummary>(
+    `/invoice/${id}/financial-summary`,
+  );
   return response.data;
 }
 

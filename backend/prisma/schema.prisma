@@ -8,41 +8,41 @@ datasource db {
 }
 
 model Tenant {
-  id                     String       @id @default(uuid())
-  name                   String
-  nif                    String       @unique
-  email                  String       @unique
-  phone                  String?
-  address                String?
-  city                   String?
-  country                String?      @default("AO")
-  sector                 String?
-  status                 TenantStatus @default(TRIAL)
-  planType               PlanType     @default(FREE)
-  trialEndsAt            DateTime?
-  settings               Json?
-  createdAt              DateTime     @default(now())
-  updatedAt              DateTime     @updatedAt
+  id                               String        @id @default(uuid())
+  name                             String
+  nif                              String        @unique
+  email                            String        @unique
+  phone                            String?
+  address                          String?
+  city                             String?
+  country                          String?       @default("AO")
+  sector                           String?
+  status                           TenantStatus  @default(TRIAL)
+  planType                         PlanType      @default(FREE)
+  trialEndsAt                      DateTime?
+  settings                         Json?
+  createdAt                        DateTime      @default(now())
+  updatedAt                        DateTime      @updatedAt
   /// Campo legado de compatibilidade. O enquadramento por imposto e período
   /// em TaxRegimeAssignment é a fonte de verdade; novos tenants não recebem
   /// um regime presumido.
-  regime                 FiscalRegime?
+  regime                           FiscalRegime?
   /// Data declarada de início de actividade. Não é inferida a partir da data
   /// de criação da conta para evitar gerar períodos fiscais anteriores.
-  activityStartedAt      DateTime?
+  activityStartedAt                DateTime?
   /// Declaração explícita de que existem obrigações anteriores a confirmar.
   /// Não equivale a dívida, nem cria valores fiscais automaticamente.
-  hasPriorUnregularizedObligations Boolean @default(false)
-  companyType            String?
-  employeeCount          Int?
-  retentionRate          Float        @default(0)
+  hasPriorUnregularizedObligations Boolean       @default(false)
+  companyType                      String?
+  employeeCount                    Int?
+  retentionRate                    Float         @default(0)
   /// Quota base atribuída explicitamente pelo plano. Null significa que a
   /// capacidade comercial ainda não foi configurada para este tenant.
-  storageBaseQuotaBytes  BigInt?      @db.BigInt
+  storageBaseQuotaBytes            BigInt?       @db.BigInt
   /// Capacidade adicional atribuída separadamente da quota base.
-  storageAdditionalBytes BigInt       @default(0) @db.BigInt
+  storageAdditionalBytes           BigInt        @default(0) @db.BigInt
   /// Contador autoritativo actualizado na mesma transacção do documento.
-  storageUsedBytes       BigInt       @default(0) @db.BigInt
+  storageUsedBytes                 BigInt        @default(0) @db.BigInt
 
   aiQuestions                  AIQuestion[]
   auditLogs                    AuditLog[]
@@ -57,6 +57,7 @@ model Tenant {
   invitations                  UserInvitation[]
   obligations                  FiscalObligation[]
   invoices                     Invoice[]
+  invoiceFinancialMovements    InvoiceFinancialMovement[]
   notifications                Notification[]
   payrolls                     Payroll[]
   products                     Product[]
@@ -100,12 +101,13 @@ model User {
   passwordChangedAt         DateTime?
   onboardingCompletedAt     DateTime?
 
-  tenant                         Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  createdPurchaseInvoices        PurchaseInvoice[]        @relation("PurchaseInvoiceCreatedBy")
-  validatedPurchaseInvoices      PurchaseInvoice[]        @relation("PurchaseInvoiceValidatedBy")
-  rejectedPurchaseInvoices       PurchaseInvoice[]        @relation("PurchaseInvoiceRejectedBy")
-  purchaseInvoicePayments        PurchaseInvoicePayment[] @relation("PurchaseInvoicePaymentCreatedBy")
-  uploadedPurchaseInvoiceImports PurchaseInvoiceImport[]  @relation("PurchaseInvoiceImportUploadedBy")
+  tenant                         Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdPurchaseInvoices        PurchaseInvoice[]          @relation("PurchaseInvoiceCreatedBy")
+  validatedPurchaseInvoices      PurchaseInvoice[]          @relation("PurchaseInvoiceValidatedBy")
+  rejectedPurchaseInvoices       PurchaseInvoice[]          @relation("PurchaseInvoiceRejectedBy")
+  purchaseInvoicePayments        PurchaseInvoicePayment[]   @relation("PurchaseInvoicePaymentCreatedBy")
+  invoiceFinancialMovements      InvoiceFinancialMovement[] @relation("InvoiceFinancialMovementCreatedBy")
+  uploadedPurchaseInvoiceImports PurchaseInvoiceImport[]    @relation("PurchaseInvoiceImportUploadedBy")
   authChallenges                 AuthChallenge[]
   legalAcceptances               LegalAcceptance[]
 
@@ -128,7 +130,7 @@ model PendingRegistration {
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
-  authChallenges AuthChallenge[]
+  authChallenges   AuthChallenge[]
   legalAcceptances LegalAcceptance[]
 
   @@index([emailVerifiedAt])
@@ -250,8 +252,9 @@ model Client {
   notes     String?
   updatedAt DateTime @updatedAt
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  invoices Invoice[]
+  tenant                    Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invoices                  Invoice[]
+  invoiceFinancialMovements InvoiceFinancialMovement[]
 
   @@index([tenantId])
 }
@@ -281,43 +284,43 @@ model Product {
 }
 
 model Invoice {
-  id                   String              @id @default(uuid())
-  tenantId             String
-  clientId             String
-  invoiceNumber        String
-  subtotal             Float
-  subtotalAmount       Decimal?            @db.Decimal(20, 2)
-  iva                  Float
-  ivaAmount            Decimal?            @db.Decimal(20, 2)
-  withholdingTax       Float               @default(0)
-  withholdingTaxAmount Decimal?            @db.Decimal(20, 2)
-  total                Float
-  totalAmount          Decimal?            @db.Decimal(20, 2)
-  taxRuleVersion       String?
-  taxCalculationStatus String              @default("LEGACY_UNVERIFIED")
-  documentType         InvoiceDocumentType @default(NORMAL)
-  sourceProFormaId     String?             @unique
-  status               InvoiceStatus       @default(PENDING)
-  notes                String?
-  createdAt            DateTime            @default(now())
-  dueDate              DateTime?
-  issuedAt             DateTime            @default(now())
-  pdfUrl               String?
-  qrCode               String?
-  fiscalDocumentType   String?             @default("FT")
-  fiscalSeries         String?
-  fiscalSequence       Int?
-  fiscalYear           Int?
-  cancellationReason   String?
-  rectifiesInvoiceId   String?
-  adjustmentOperationId String?
-  adjustmentValidationStatus String?
+  id                              String              @id @default(uuid())
+  tenantId                        String
+  clientId                        String
+  invoiceNumber                   String
+  subtotal                        Float
+  subtotalAmount                  Decimal?            @db.Decimal(20, 2)
+  iva                             Float
+  ivaAmount                       Decimal?            @db.Decimal(20, 2)
+  withholdingTax                  Float               @default(0)
+  withholdingTaxAmount            Decimal?            @db.Decimal(20, 2)
+  total                           Float
+  totalAmount                     Decimal?            @db.Decimal(20, 2)
+  taxRuleVersion                  String?
+  taxCalculationStatus            String              @default("LEGACY_UNVERIFIED")
+  documentType                    InvoiceDocumentType @default(NORMAL)
+  sourceProFormaId                String?             @unique
+  status                          InvoiceStatus       @default(PENDING)
+  notes                           String?
+  createdAt                       DateTime            @default(now())
+  dueDate                         DateTime?
+  issuedAt                        DateTime            @default(now())
+  pdfUrl                          String?
+  qrCode                          String?
+  fiscalDocumentType              String?             @default("FT")
+  fiscalSeries                    String?
+  fiscalSequence                  Int?
+  fiscalYear                      Int?
+  cancellationReason              String?
+  rectifiesInvoiceId              String?
+  adjustmentOperationId           String?
+  adjustmentValidationStatus      String?
   adjustmentValidationRuleVersion String?
-  adjustmentValidatedAt DateTime?
-  fiscalHash           String?
-  fiscalHashControl    String?
-  signatureKeyVersion  Int?
-  previousFiscalHash   String?
+  adjustmentValidatedAt           DateTime?
+  fiscalHash                      String?
+  fiscalHashControl               String?
+  signatureKeyVersion             Int?
+  previousFiscalHash              String?
 
   client                Client                        @relation(fields: [clientId], references: [id])
   tenant                Tenant                        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -327,6 +330,8 @@ model Invoice {
   convertedInvoice      Invoice?                      @relation("InvoiceConversion")
   rectifiedInvoice      Invoice?                      @relation("InvoiceRectifications", fields: [rectifiesInvoiceId], references: [id], onDelete: Restrict)
   rectificationNotes    Invoice[]                     @relation("InvoiceRectifications")
+  financialMovements    InvoiceFinancialMovement[]    @relation("InvoiceFinancialMovements")
+  creditApplications    InvoiceFinancialMovement[]    @relation("InvoiceCreditApplications")
   electronicSubmissions ElectronicInvoiceSubmission[]
 
   @@unique([tenantId, invoiceNumber])
@@ -407,14 +412,47 @@ model InvoiceItem {
   electronicOperationType String?
   sourceInvoiceItemId     String?
 
-  invoice            Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  product            Product?     @relation(fields: [productId], references: [id])
-  sourceInvoiceItem  InvoiceItem? @relation("InvoiceItemRectifications", fields: [sourceInvoiceItemId], references: [id], onDelete: Restrict)
+  invoice            Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  product            Product?      @relation(fields: [productId], references: [id])
+  sourceInvoiceItem  InvoiceItem?  @relation("InvoiceItemRectifications", fields: [sourceInvoiceItemId], references: [id], onDelete: Restrict)
   rectificationItems InvoiceItem[] @relation("InvoiceItemRectifications")
 
   @@index([invoiceId])
   @@index([productId])
   @@index([sourceInvoiceItemId])
+}
+
+/// Movimento financeiro confirmado pelo utilizador. Documentos fiscais e
+/// movimentos de tesouraria permanecem separados: uma nota de cr\u00e9dito ou de
+/// d\u00e9bito nunca cria, por si s\u00f3, entrada ou sa\u00edda de dinheiro.
+model InvoiceFinancialMovement {
+  id                    String                         @id @default(uuid())
+  tenantId              String
+  clientId              String
+  invoiceId             String
+  creditSourceInvoiceId String?
+  type                  InvoiceFinancialMovementType
+  status                InvoiceFinancialMovementStatus @default(CONFIRMED)
+  amount                Decimal                        @db.Decimal(20, 2)
+  paymentMethod         InvoiceFinancialPaymentMethod?
+  movementDate          DateTime
+  reference             String?
+  reason                String
+  operationId           String
+  createdById           String?
+  createdAt             DateTime                       @default(now())
+  updatedAt             DateTime                       @updatedAt
+
+  tenant              Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client              Client   @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  invoice             Invoice  @relation("InvoiceFinancialMovements", fields: [invoiceId], references: [id], onDelete: Restrict)
+  creditSourceInvoice Invoice? @relation("InvoiceCreditApplications", fields: [creditSourceInvoiceId], references: [id], onDelete: Restrict)
+  createdBy           User?    @relation("InvoiceFinancialMovementCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, operationId])
+  @@index([tenantId, invoiceId, status, movementDate])
+  @@index([tenantId, creditSourceInvoiceId, status])
+  @@index([tenantId, clientId, status, movementDate])
 }
 
 model Revenue {
@@ -449,9 +487,9 @@ model FiscalCalendar {
   sourceUrl         String?
   updatedAt         DateTime       @updatedAt
 
-  regimes     FiscalCalendarRegime[]
+  regimes          FiscalCalendarRegime[]
   deadlineOverride FiscalDeadlineOverride?
-  obligations FiscalObligation[]
+  obligations      FiscalObligation[]
 
   @@index([taxType])
   @@index([obligationType])
@@ -474,17 +512,17 @@ model FiscalCalendarRegime {
 /// Preserves an exceptional operational deadline without overwriting the
 /// statutory/calendar date in FiscalCalendar.dueDate.
 model FiscalDeadlineOverride {
-  id                 String         @id @default(uuid())
-  fiscalCalendarId   String         @unique
+  id                 String    @id @default(uuid())
+  fiscalCalendarId   String    @unique
   originalDueDate    DateTime
   operationalDueDate DateTime
   reason             String
   officialReference  String?
   sourceUrl          String?
   publishedAt        DateTime?
-  active             Boolean        @default(true)
-  createdAt          DateTime       @default(now())
-  updatedAt          DateTime       @updatedAt
+  active             Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   fiscalCalendar FiscalCalendar @relation(fields: [fiscalCalendarId], references: [id], onDelete: Cascade)
 
@@ -610,13 +648,13 @@ model Notification {
 }
 
 model FiscalThresholdRule {
-  id             String                    @id @default(uuid())
+  id             String                  @id @default(uuid())
   taxType        TaxType
   regimeFrom     FiscalRegime?
   regimeTo       FiscalRegime?
   metric         String
   operator       FiscalThresholdOperator
-  threshold      Decimal                   @db.Decimal(20, 2)
+  threshold      Decimal                 @db.Decimal(20, 2)
   periodBasis    String
   effectiveFrom  DateTime?
   effectiveTo    DateTime?
@@ -626,10 +664,10 @@ model FiscalThresholdRule {
   version        String
   status         FiscalThresholdStatus
   tenantId       String?
-  createdAt      DateTime                  @default(now())
-  updatedAt      DateTime                  @updatedAt
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
 
-  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant Tenant?            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   events FiscalWatchEvent[]
 
   @@index([taxType, status])
@@ -638,18 +676,18 @@ model FiscalThresholdRule {
 }
 
 model FiscalWatchEvent {
-  id             String                  @id @default(uuid())
+  id             String                 @id @default(uuid())
   tenantId       String
   ruleId         String
   fiscalPeriod   String
   eventType      FiscalWatchEventType
   metric         String
-  metricValue    Decimal                 @db.Decimal(20, 2)
-  threshold      Decimal                 @db.Decimal(20, 2)
-  status         FiscalWatchEventStatus  @default(REQUIRES_REVIEW)
+  metricValue    Decimal                @db.Decimal(20, 2)
+  threshold      Decimal                @db.Decimal(20, 2)
+  status         FiscalWatchEventStatus @default(REQUIRES_REVIEW)
   notificationId String?
-  createdAt      DateTime                @default(now())
-  updatedAt      DateTime                @updatedAt
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
 
   tenant Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   rule   FiscalThresholdRule @relation(fields: [ruleId], references: [id], onDelete: Restrict)
@@ -1226,7 +1264,7 @@ model TaxRegimeAssignment {
   /// Null apenas quando a empresa declarou que ainda não conhece o regime.
   /// Nunca é substituído silenciosamente por Tenant.regime.
   regime            FiscalRegime?
-  knowledgeStatus   TaxRegimeKnowledgeStatus @default(CONFIRMED)
+  knowledgeStatus   TaxRegimeKnowledgeStatus  @default(CONFIRMED)
   status            TaxRegimeAssignmentStatus @default(ACTIVE)
   validFrom         DateTime
   validUntil        DateTime?
@@ -1388,6 +1426,24 @@ enum InvoiceStatus {
   PENDING
   PAID
   CANCELLED
+}
+
+enum InvoiceFinancialMovementType {
+  RECEIPT
+  REFUND
+  CREDIT_APPLICATION
+}
+
+enum InvoiceFinancialMovementStatus {
+  CONFIRMED
+  CANCELLED
+}
+
+enum InvoiceFinancialPaymentMethod {
+  BANK_TRANSFER
+  MULTICAIXA_TPA
+  CASH
+  OTHER
 }
 
 enum PurchaseInvoiceDocumentStatus {

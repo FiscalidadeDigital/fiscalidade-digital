@@ -161,3 +161,36 @@ As regras fiscais que não podem ser confirmadas com os dados existentes não se
 - Nao houve alteracao de dados, migracoes ou publicacao em producao nesta retoma. A `main` permanece sem alteracao.
 - Os ficheiros temporarios de validacao visual foram removidos depois da inspeccao.
 - A versao pode seguir para revisao tecnica da branch, mas a publicacao em producao deve permanecer suspensa ate a resolucao ou aceitacao formal dos bloqueios acima.
+
+## Motor financeiro e preparacao tecnica - 29-11-2026
+
+### Correcao financeira concluida
+
+- Foi acrescentado um livro de movimentos financeiros, separado dos documentos fiscais. Cada movimento guarda empresa, cliente, documento, tipo, valor, data, motivo, referencia, utilizador responsavel e identificador unico da operacao.
+- Recebimentos, reembolsos e compensacoes por credito sao agora movimentos distintos. Uma nota de credito rectifica o documento e o saldo comercial, mas nao reduz o valor efectivamente recebido sem existir um reembolso confirmado.
+- A nota de debito aumenta o saldo comercial; a liquidacao posterior depende de um recebimento ou de uma compensacao de credito registada. A compensacao nao e apresentada como entrada de dinheiro.
+- A reconciliacao documental e automatica dentro da aplicacao: ao criar ou anular uma nota, o saldo comercial e o estado do documento sao recalculados na mesma operacao. Nao foram criados nem inferidos recebimentos para documentos historicos sem movimentos; estes sao identificados para revisao financeira.
+- Foram aplicados limites de valor, isolamento por empresa, controlo de cliente na compensacao, bloqueios transaccionais para concorrencia e idempotencia por identificador de operacao. Nao ha regra que converta automaticamente uma rectificacao em reembolso.
+
+### Validacoes reais desta correcao
+
+- TypeScript actual do backend e do frontend: aprovado.
+- Lint dirigido dos ficheiros de negocio alterados e da interface financeira: **0 erros e 0 avisos**. A verificacao de espacos em branco do conjunto completo tambem foi aprovada.
+- Build actual do backend e build optimizado do frontend foram executados novamente; foram gerados os artefactos finais de ambos os servicos, incluindo o identificador de build do frontend.
+- Testes unitarios de factura e controlador: **22 de 22** aprovados. Testes de geracao de PDF: **13 de 13** aprovados. Testes de acesso da interface: **31 de 31** aprovados.
+- A suite de integracao isolada de factura, nota de credito e nota de debito concluiu **5 de 5** verificacoes. O processo envolvente atingiu o limite de tempo depois de o executor de testes ter comunicado sucesso; a repeticao dirigida do novo cenario financeiro terminou com codigo de saida normal: **1 de 1** aprovado.
+- O cenario financeiro cobriu factura pendente com credito, factura paga sem reembolso, reembolso parcial e total, recebimento parcial com nota de credito, debito pendente e liquidado, compensacao de credito, repeticao, excesso, concorrencia, isolamento por empresa e consistencia entre factura e painel. Incluiu tambem dois pedidos simultaneos com o mesmo identificador em facturas diferentes: so um foi confirmado e o outro recebeu uma rejeicao controlada.
+- O lint global do backend continua a revelar divida anterior fora deste ambito: **4 473 erros e 258 avisos**. Nao foram desactivadas regras nem escondidos erros; a versao nao introduz falhas nos ficheiros alterados.
+
+### Migracao e isolamento
+
+- A migracao `20261128143000_invoice_financial_movements` e somente aditiva: cria os tipos e a tabela de movimentos, indices e relacoes restritivas. Nao contem `DROP`, `TRUNCATE`, apagamento, recálculo de facturas historicas nem alteracao de dados existentes.
+- Prisma validou o schema e a migracao foi aplicada com sucesso numa base PostgreSQL temporaria, criada apenas para esta validacao em `127.0.0.1:55437`. A verificacao confirmou a migracao actual e as cinco relacoes esperadas.
+- A instancia temporaria, os seus dados e o directorio do cluster foram encerrados e removidos depois dos testes. Nenhuma credencial, base de dados, migracao ou documento de producao foi utilizado ou alterado.
+
+### Estado e bloqueios antes de producao
+
+- A branch esta pronta para revisao tecnica da correcao financeira, nao para publicacao automatica em producao.
+- Continua pendente uma validacao contabilistica e juridica da politica de indicadores apresentada ao utilizador, sobretudo para decidir como comunicar documentos historicos sem prova de recebimento e quando um reembolso deve ser confirmado externamente. A aplicacao nao inventa essa confirmacao.
+- Continua pendente o acesso administrativo e autenticado a uma pre-publicacao com backend e PostgreSQL exclusivos de teste. O codigo impede que uma pre-publicacao sem configuracao valida use automaticamente o servico oficial.
+- Antes de producao continuam obrigatorias as confirmacoes operacionais de copia de seguranca, reversao, variaveis, seguranca entre empresas, compatibilidade na base real e estado do deploy. A `main` e a producao permanecem inalteradas.

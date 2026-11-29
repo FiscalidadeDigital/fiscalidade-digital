@@ -967,15 +967,7 @@ describe('InvoiceService adjustment notes', () => {
     expect(updateMany).not.toHaveBeenCalled();
   });
 
-  it('marks a commercial invoice as paid together with its audit record', async () => {
-    const tx = {
-      invoice: {
-        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-      },
-      auditLog: {
-        create: jest.fn().mockResolvedValue({}),
-      },
-    };
+  it('records a confirmed receipt when marking a commercial invoice as paid', async () => {
     const findFirst = jest
       .fn()
       .mockResolvedValueOnce({
@@ -991,42 +983,35 @@ describe('InvoiceService adjustment notes', () => {
         status: 'PAID',
       });
     const fiscalEngine = { syncTenant: jest.fn().mockResolvedValue({}) };
+    const financialService = {
+      markAsPaidWithConfirmedReceipt: jest.fn().mockResolvedValue({
+        id: 'receipt-a',
+      }),
+      getInvoiceFinancialSummary: jest.fn().mockResolvedValue({}),
+    };
     const service = new InvoiceService(
       {
         invoice: {
           findFirst,
           findMany: jest.fn().mockResolvedValue([]),
         },
-        $transaction: jest.fn((callback: (value: typeof tx) => unknown) =>
-          Promise.resolve(callback(tx)),
-        ),
       } as unknown as PrismaService,
       {
         syncCompany: jest.fn().mockResolvedValue({}),
       } as unknown as ObligationsService,
       fiscalEngine as unknown as FiscalEngineService,
+      undefined,
+      undefined,
+      financialService as any,
     );
 
     await expect(
       service.markAsPaid('tenant-a', 'invoice-paid', 'owner-a'),
     ).resolves.toMatchObject({ status: 'PAID' });
 
-    expect(tx.invoice.updateMany).toHaveBeenCalledWith({
-      where: {
-        id: 'invoice-paid',
-        tenantId: 'tenant-a',
-        status: 'PENDING',
-      },
-      data: { status: 'PAID' },
-    });
-    expect(tx.auditLog.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        tenantId: 'tenant-a',
-        userId: 'owner-a',
-        action: 'INVOICE_MARKED_PAID',
-        entityId: 'invoice-paid',
-      }),
-    });
+    expect(
+      financialService.markAsPaidWithConfirmedReceipt,
+    ).toHaveBeenCalledWith('tenant-a', 'invoice-paid', 'owner-a');
     expect(fiscalEngine.syncTenant).toHaveBeenCalledWith('tenant-a');
   });
 });

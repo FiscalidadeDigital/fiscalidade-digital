@@ -7,6 +7,7 @@ import { FiscalSignatureModule } from '../fiscal-signature/fiscal-signature.modu
 import { FiscalEnrollmentModule } from '../fiscal-enrollment/fiscal-enrollment.module';
 
 import { InvoiceController } from './invoice.controller';
+import { InvoiceFinancialService } from './invoice-financial.service';
 import { InvoiceService } from './invoice.service';
 
 @Module({
@@ -18,16 +19,10 @@ import { InvoiceService } from './invoice.service';
     FiscalEnrollmentModule,
   ],
 
-  controllers: [
-    InvoiceController,
-  ],
+  controllers: [InvoiceController],
 
-  providers: [
-    InvoiceService,
-  ],
+  providers: [InvoiceFinancialService, InvoiceService],
 
-  exports: [
-    InvoiceService,
-  ],
+  exports: [InvoiceFinancialService, InvoiceService],
 })
 export class InvoiceModule {}

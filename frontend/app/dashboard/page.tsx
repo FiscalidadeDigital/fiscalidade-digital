@@ -97,6 +97,14 @@ interface DashboardData {
   metrics?: {
     totalRevenue?: number;
     paidInvoiceRevenue?: number;
+    grossBilling?: number;
+    netBilling?: number;
+    grossReceipts?: number;
+    refunds?: number;
+    netReceipts?: number;
+    accountsReceivable?: number;
+    clientCredits?: number;
+    additionalDebits?: number;
 
     pendingObligations?: number;
     pendingObligationsAmount?: number;
@@ -141,6 +149,14 @@ interface DashboardData {
 
   financial?: {
     totalRevenue?: number;
+    grossBilling?: number;
+    netBilling?: number;
+    grossReceipts?: number;
+    refunds?: number;
+    netReceipts?: number;
+    accountsReceivable?: number;
+    clientCredits?: number;
+    additionalDebits?: number;
     totalTaxes?: number;
     totalPayments?: number;
     timelyPaidAmount?: number;
@@ -435,7 +451,14 @@ export default function DashboardPage() {
 
   const totalPayments = toNumber(dashboard.metrics?.totalPayments);
 
-  const totalRevenue = toNumber(dashboard.metrics?.totalRevenue);
+  const grossBilling = toNumber(dashboard.metrics?.grossBilling);
+  const netBilling = toNumber(dashboard.metrics?.netBilling);
+  const grossReceipts = toNumber(dashboard.metrics?.grossReceipts);
+  const refunds = toNumber(dashboard.metrics?.refunds);
+  const netReceipts = toNumber(dashboard.metrics?.netReceipts);
+  const accountsReceivable = toNumber(dashboard.metrics?.accountsReceivable);
+  const clientCredits = toNumber(dashboard.metrics?.clientCredits);
+  const additionalDebits = toNumber(dashboard.metrics?.additionalDebits);
 
   const purchaseInvoices = toNumber(dashboard.metrics?.purchaseInvoices);
   const purchaseInvoiceTotal = toNumber(
@@ -833,7 +856,7 @@ export default function DashboardPage() {
                   text-[#111b3b]
                 "
               >
-                Resumo fiscal
+                Resumo comercial e financeiro
               </h2>
 
               <p
@@ -843,7 +866,7 @@ export default function DashboardPage() {
                   text-[var(--fd-text-muted)]
                 "
               >
-                Dados registados no sistema para esta empresa
+                Facturação, saldos e movimentos de tesouraria confirmados.
               </p>
             </div>
           </div>
@@ -853,22 +876,48 @@ export default function DashboardPage() {
               grid
               grid-cols-1
               gap-4
-              sm:grid-cols-3
+              sm:grid-cols-2
+              xl:grid-cols-4
             "
           >
             <InfoValue
-              label="Facturação registada"
-              value={formatCurrency(totalRevenue)}
+              label="Facturação bruta"
+              value={formatCurrency(grossBilling)}
             />
 
             <InfoValue
-              label="Impostos registados"
-              value={formatCurrency(totalTaxes)}
+              label="Facturação líquida"
+              value={formatCurrency(netBilling)}
             />
 
             <InfoValue
-              label="Pagamentos fiscais"
-              value={formatCurrency(totalPayments)}
+              label="Recebimentos brutos"
+              value={formatCurrency(grossReceipts)}
+            />
+
+            <InfoValue
+              label="Reembolsos efectuados"
+              value={formatCurrency(refunds)}
+            />
+
+            <InfoValue
+              label="Recebimentos líquidos"
+              value={formatCurrency(netReceipts)}
+            />
+
+            <InfoValue
+              label="Valores a receber"
+              value={formatCurrency(accountsReceivable)}
+            />
+
+            <InfoValue
+              label="Créditos de clientes"
+              value={formatCurrency(clientCredits)}
+            />
+
+            <InfoValue
+              label="Débitos adicionais"
+              value={formatCurrency(additionalDebits)}
             />
           </div>
         </section>
